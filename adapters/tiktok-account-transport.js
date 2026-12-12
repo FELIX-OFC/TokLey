@@ -195,6 +195,7 @@ class TikTokAccountTransport {
   }
 
   #handleWsMessage(rawData) {
+    console.log("[WS RAW DATA]", rawData);
     const parsed = this.#parseIncomingFrame(rawData);
     if (!parsed) return;
 
@@ -238,7 +239,9 @@ class TikTokAccountTransport {
       "Content-Type": "application/json",
       "User-Agent":
         credentials?.metadata?.userAgent ||
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "Origin": "https://www.tiktok.com",
+      "Referer": "https://www.tiktok.com/"
     };
 
     if (credentials?.accessToken) {
