@@ -1,27 +1,22 @@
-
 {
-  "name": "tokley",
+  "name": "tokleys",
   "version": "0.1.0",
-  "description": "A Node.js library for TikTok messaging and automation.",
+  "description": "Librería modular para Node.js orientada a bots y automatizaciones de TikTok",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./src/index.cjs",
+  "module": "./src/index.mjs",
   "exports": {
-    ".": "./src/index.js"
-  },
-  "engines": {
-    "node": ">=18"
+    ".": {
+      "import": "./src/index.mjs",
+      "require": "./src/index.cjs"
+    }
   },
   "scripts": {
-    "test": "node --test",
-    "test:watch": "node --test --watch"
+    "test": "node --test"
   },
-  "keywords": [
-    "tiktok",
-    "messaging",
-    "library",
-    "bot",
-    "nodejs",
-    "tokley"
-  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "author": "Dev-FelixOfc",
   "license": "MIT"
 }
