@@ -1,19 +1,20 @@
 import { EventBus } from "./events.js";
 import { ConnectionManager } from "./connection.js";
 import { AuthManager } from "../auth/auth.js";
-import { MessageService } from "../messages/messages.js";
+import { MemoryStorage } from "../auth/storage.js";
 import { ConversationStore } from "../messages/conversations.js";
+import { MessageService } from "../messages/messages.js";
 import { ImageHandler } from "../media/images.js";
 import { VideoHandler } from "../media/videos.js";
 import { UserService } from "../users/users.js";
 import { SyncQueue } from "../realtime/synchronization.js";
-import { ValidationError } from "./errors.js";
+import { PermissionError } from "./errors.js";
 
 class TokLeys {
   constructor(options = {}) {
     const {
       transport = null,
-      storage = undefined,
+      storage = new MemoryStorage(),
       sessionId = "default",
       refreshHandler = null,
       maxReconnectAttempts = 5,
@@ -24,97 +25,108 @@ class TokLeys {
     } = options;
 
     this.transport = transport;
+    this.storage = storage;
+    this.sessionId = sessionId;
     this.events = new EventBus();
-    this.conversations = new ConversationStore();
     this.queue = new SyncQueue({
       concurrency: queueConcurrency,
       minIntervalMs: queueMinIntervalMs
     });
 
     this.auth = new AuthManager({
-      sessionId,
       storage,
+      sessionId,
       refreshHandler
     });
 
-    this.messages = new MessageService({
-      transport,
-      conversationStore: this.conversations,
-      onMessageReceived: (message) => {
-        this.events.emit("message", message, message.id ?? null);
-        this.events.emit("message_received", message, message.id ?? null);
-      }
-    });
-
-    this.images = new ImageHandler({ transport });
-    this.videos = new VideoHandler({ transport });
-    this.users = new UserService({ transport });
-
     this.connection = new ConnectionManager({
+      events: this.events,
       maxReconnectAttempts,
       baseReconnectDelayMs,
-      maxReconnectDelayMs,
-      connectHandler: async () => {
-        await this.auth.initialize();
-        if (this.transport && typeof this.transport.connect === "function") {
-          await this.transport.connect(this);
-        }
-      },
-      disconnectHandler: async (reason) => {
-        if (this.transport && typeof this.transport.disconnect === "function") {
-          await this.transport.disconnect(reason);
-        }
-      },
-      onStateChange: ({ currentState, meta }) => {
-        this.events.emit("connection_state", { state: currentState, meta });
-        if (currentState === "connected") {
-          this.events.emit("ready", { state: currentState });
-        } else if (currentState === "disconnected") {
-          this.events.emit("disconnected", { state: currentState, meta });
-        }
-      }
+      maxReconnectDelayMs
+    });
+
+    this.conversations = new ConversationStore();
+    this.messages = new MessageService({
+      transport: this.transport,
+      events: this.events,
+      conversations: this.conversations,
+      queue: this.queue
+    });
+
+    this.images = new ImageHandler({
+      transport: this.transport,
+      queue: this.queue
+    });
+
+    this.videos = new VideoHandler({
+      transport: this.transport,
+      queue: this.queue
+    });
+
+    this.users = new UserService({
+      transport: this.transport,
+      queue: this.queue
     });
   }
 
-  on(eventName, handler) {
-    this.events.on(eventName, handler);
+  getConnectionMode() {
+    if (!this.transport) {
+      return "simulated";
+    }
+    if (this.transport.isReal === true || this.transport.mode === "real") {
+      return "real";
+    }
+    if (this.transport.mode === "webhook") {
+      return "webhook";
+    }
+    return "simulated";
+  }
+
+  on(event, handler) {
+    this.events.on(event, handler);
     return this;
   }
 
-  once(eventName, handler) {
-    this.events.once(eventName, handler);
+  once(event, handler) {
+    this.events.once(event, handler);
     return this;
   }
 
-  off(eventName, handler) {
-    this.events.off(eventName, handler);
+  off(event, handler) {
+    this.events.off(event, handler);
     return this;
   }
 
   async connect() {
-    try {
-      return await this.queue.enqueue(() => this.connection.connect());
-    } catch (error) {
-      this.events.emit("error", error);
-      throw error;
-    }
+    const mode = this.getConnectionMode();
+    return this.queue.enqueue(async () => {
+      await this.auth.initialize(this.sessionId);
+      return this.connection.connect(async () => {
+        if (this.transport && typeof this.transport.connect === "function") {
+          await this.transport.connect(this);
+        }
+      }, { mode, sessionId: this.sessionId });
+    });
   }
 
   async disconnect(reason = "manual") {
-    try {
-      return await this.queue.enqueue(() => this.connection.disconnect(reason));
-    } catch (error) {
-      this.events.emit("error", error);
-      throw error;
-    }
+    return this.queue.enqueue(async () => {
+      if (this.transport && typeof this.transport.disconnect === "function") {
+        await this.transport.disconnect(reason);
+      }
+      return this.connection.disconnect(reason);
+    });
   }
 
   async sendMessage(chatId, content) {
-    if (!chatId || typeof chatId !== "string") {
-      throw new ValidationError("chatId must be a non-empty string");
+    if (!this.transport || typeof this.transport.sendMessage !== "function") {
+      const err = new PermissionError("No messaging transport configured", "MESSAGING_TRANSPORT_UNAVAILABLE");
+      this.events.emit("error", err);
+      throw err;
     }
     try {
-      return await this.queue.enqueue(() => this.messages.sendMessage(chatId, content));
+      return await this.messages.sendMessage(chatId, content);
     } catch (error) {
       this.events.emit("error", error);
       throw error;
@@ -131,7 +143,7 @@ class TokLeys {
   }
 
   getConversations() {
-    return this.conversations.listConversations();
+    return this.conversations.list();
   }
 
   getHistory(chatId, limit = null) {
