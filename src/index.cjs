@@ -1,10 +1,5 @@
-let cachedModule = null;
-
 async function loadTokLeys() {
-  if (!cachedModule) {
-    cachedModule = await import("./index.mjs");
-  }
-  return cachedModule;
+  return import("./index.mjs");
 }
 
 module.exports = {
