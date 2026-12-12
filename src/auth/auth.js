@@ -1,85 +1,75 @@
-import { AuthError, ValidationError } from "../core/errors.js";
+import { AuthError } from "../core/errors.js";
+import { MemoryStorage } from "./storage.js";
 import { SessionManager } from "./session.js";
 
 class AuthManager {
   constructor(options = {}) {
     const {
-      sessionManager = new SessionManager(),
-      refreshHandler = null
+      storage = new MemoryStorage(),
+      sessionId = "default",
+      sessionManager = null,
+      refreshHandler = null,
+      skewMs = 5000
     } = options;
 
-    if (refreshHandler !== null && typeof refreshHandler !== "function") {
-      throw new ValidationError("refreshHandler must be a function or null");
-    }
-
-    this.sessionManager = sessionManager;
+    this.storage = storage;
+    this.sessionId = sessionId;
+    this.sessions = sessionManager || new SessionManager({ storage });
     this.refreshHandler = refreshHandler;
+    this.skewMs = skewMs;
     this.credentials = null;
   }
 
-  async initialize() {
-    const stored = await this.sessionManager.load();
-    if (!stored) {
-      this.credentials = null;
-      return null;
-    }
-
-    this.credentials = stored;
+  async initialize(sessionId = this.sessionId) {
+    this.sessionId = sessionId;
+    const loaded = await this.sessions.load(sessionId);
+    this.credentials = loaded?.credentials ?? null;
     return this.credentials;
   }
 
-  async setCredentials(credentials) {
-    if (!credentials || typeof credentials !== "object") {
-      throw new ValidationError("Credentials must be a non-null object");
-    }
-
-    const normalized = {
-      accessToken: credentials.accessToken ?? null,
-      refreshToken: credentials.refreshToken ?? null,
-      tokenType: credentials.tokenType ?? null,
-      expiresAt: typeof credentials.expiresAt === "number" ? credentials.expiresAt : null,
-      metadata: credentials.metadata && typeof credentials.metadata === "object"
-        ? credentials.metadata
-        : {}
-    };
-
-    this.credentials = await this.sessionManager.save(normalized);
+  async setCredentials(credentials, sessionId = this.sessionId) {
+    this.sessionId = sessionId;
+    this.credentials = credentials ? { ...credentials } : null;
+    await this.sessions.save(sessionId, this.credentials);
     return this.credentials;
   }
 
-  getCredentials() {
-    return this.credentials;
+  isExpired(credentials = this.credentials) {
+    if (!credentials || !credentials.expiresAt) {
+      return false;
+    }
+    return Date.now() + this.skewMs >= Number(credentials.expiresAt);
   }
 
   async getValidCredentials() {
-    const current = this.credentials ?? (await this.initialize());
-    if (!current) {
-      throw new AuthError("No active authentication session found", "AUTH_MISSING_SESSION");
+    if (!this.credentials) {
+      await this.initialize(this.sessionId);
+    }
+    if (!this.credentials) {
+      throw new AuthError("No active session credentials found", "AUTH_MISSING_SESSION");
+    }
+    if (!this.isExpired(this.credentials)) {
+      return this.credentials;
+    }
+    if (typeof this.refreshHandler !== "function") {
+      throw new AuthError("Session credentials expired and no refreshHandler provided", "AUTH_EXPIRED_NO_REFRESH");
     }
 
-    const expired = await this.sessionManager.isExpired(current);
-    if (!expired) {
-      return current;
+    try {
+      const refreshed = await this.refreshHandler(this.credentials);
+      await this.setCredentials(refreshed, this.sessionId);
+      return this.credentials;
+    } catch (error) {
+      throw new AuthError("Failed to refresh session credentials", "AUTH_REFRESH_FAILED", {
+        cause: error?.message
+      });
     }
-
-    if (!this.refreshHandler) {
-      throw new AuthError(
-        "Authentication session expired and no refreshHandler is configured",
-        "AUTH_EXPIRED_NO_REFRESH"
-      );
-    }
-
-    const refreshed = await this.refreshHandler(current);
-    if (!refreshed || typeof refreshed !== "object") {
-      throw new AuthError("refreshHandler returned invalid credentials", "AUTH_REFRESH_FAILED");
-    }
-
-    return this.setCredentials(refreshed);
   }
 
-  async logout() {
+  async logout(sessionId = this.sessionId) {
     this.credentials = null;
-    await this.sessionManager.clear();
+    await this.sessions.clear(sessionId);
+    return true;
   }
 }
 
