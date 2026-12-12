@@ -4,9 +4,9 @@ Librería modular para **Node.js (`>= 18.0.0`)** inspirada en **Baileys** para c
 
 Compatible de forma nativa con **ESM (`import`)** y **CommonJS (`require`)**.
 
-* **Autor / Creador:** [Dev-FelixOfc](https://github.com/Dev-FelixOfc)
-* **Licencia:** MIT
-* **Entorno:** Node.js `>= 18.0.0`
+- **Autor / Creador:** [Dev-FelixOfc](https://github.com/Dev-FelixOfc)
+- **Licencia:** MIT
+- **Entorno:** Node.js `>= 18.0.0`
 
 ## ¿Qué es TokLeys y cuál es su visión?
 
@@ -19,10 +19,10 @@ TokLeys separa claramente su núcleo estable de las capas que dependen de permis
 | Módulo / Capacidad | Estado | Descripción técnica |
 | :--- | :--- | :--- |
 | **Núcleo (`TokLeys`, `EventBus`, `ConnectionManager`)** | **Estable** | Máquina de estados, reconexión exponencial controlada, deduplicación de eventos y cola con *rate limiting*. |
-| **Autenticación y Sesiones (`AuthManager`, `SessionManager`, `FileStorage`)** | **Estable** | Persistencia de tokens/metadatos en memoria o archivo JSON, control de expiración y renovación automática. |
+| **Autenticación y Sesiones (`AuthManager`, `SessionManager`, `FileStorage`, `SqliteStorage`, `MemoryStorage`)** | **Estable** | Persistencia de tokens/metadatos en memoria, archivo JSON o SQLite, control de expiración y renovación automática. |
 | **Mensajería normalizada (`Message`, `MessageService`, `ConversationStore`)** | **Estable** | Estructura unificada de mensajes entrantes/salientes, historial por chat y `message.reply()`. |
 | **Multimedia (`FileHelper`, `ImageHandler`, `VideoHandler`)** | **Estable** | Lectura de archivos o `Buffer`, detección de MIME types y validación de tamaños máximos. |
-| **Transporte de DM en TikTok (`transport`)** | **Experimental / Requiere autorización** | TikTok no ofrece una API pública abierta para cuentas personales arbitrarias. La *Business Messaging API* oficial requiere aprobación empresarial; las rutas web privadas son experimentales y se conectan inyectando un adaptador `transport`. |
+| **Transporte de DM en TikTok (`transport`)** | **Experimental / Requiere autorización** | TikTok no ofrece una API pública abierta para cuentas personales arbitrarias. La *Business Messaging API* oficial requiere aprobación empresarial; las rutas web privadas son experimentales y se conectan inyectando un adaptador `transport` (`TikTokAccountTransport`, `WebhookTransport`, `MockTransport`, `MemoryBusTransport`). |
 | **Descarga de videos (`VideoDownloader`)** | **Experimental / Modular** | Módulo independiente separado del núcleo; requiere inyectar un `provider` compatible. |
 | **Grupos y Stickers** | **Planificado** | Previstos para versiones futuras sin bloquear la mensajería privada. |
 
@@ -41,7 +41,8 @@ tokleys/
 │   ├── auth/
 │   │   ├── auth.js                # Gestión de credenciales, expiración y refresh
 │   │   ├── session.js             # Serialización y ciclo de vida de sesión
-│   │   └── storage.js             # MemoryStorage y FileStorage (JSON)
+│   │   ├── storage.js             # MemoryStorage y FileStorage (JSON)
+│   │   └── storage-sqlite.js      # SqliteStorage
 │   ├── messages/
 │   │   ├── message.js             # Modelo Message con .reply() y .toJSON()
 │   │   ├── messages.js            # MessageService (envío, respuesta y recepción)
@@ -57,8 +58,36 @@ tokleys/
 │   │   └── synchronization.js     # SyncQueue para concurrencia y rate limiting
 │   └── downloader/
 │       └── downloader.js          # VideoDownloader independiente
+├── adapters/
+│   ├── mock-transport.js          # Transporte simulado para pruebas
+│   ├── memory-bus-transport.js    # Transporte con cola en memoria
+│   ├── webhook-transport.js       # Transporte hacia endpoint HTTP
+│   └── tiktok-account-transport.js# Transporte orientado a cuenta/sesión de TikTok
 ├── examples/
-│   └── basic.mjs                  # Ejemplo mínimo de bot con TokLeys
+│   ├── basic.mjs                  # Ejemplo mínimo de bot con TokLeys
+│   ├── sqlite-session.mjs         # Ejemplo con SqliteStorage
+│   ├── custom-transport.mjs       # Ejemplo con MockTransport
+│   ├── multi-session.mjs          # Ejemplo con múltiples sesiones
+│   ├── media-and-downloader.mjs   # Ejemplo de multimedia y descarga
+│   └── webhook-bot.mjs            # Ejemplo con WebhookTransport
+├── scripts/
+│   ├── migrate-file-to-sqlite.mjs # Migración de sesión JSON a SQLite
+│   ├── check-session.mjs          # Inspección rápida de sesión
+│   └── clear-session.mjs          # Limpieza de sesión
+├── docs/
+│   ├── architecture.md            # Arquitectura interna
+│   ├── storage-guide.md           # Guía de almacenamiento y migración
+│   ├── transports-and-experimental.md
+│   ├── events-and-messages.md
+│   ├── real-connection.md
+│   ├── testing-guide.md
+│   └── ai-bot-guide.md
+├── tests/
+│   ├── storage.test.mjs
+│   ├── client-mode.test.mjs
+│   ├── auth.test.mjs
+│   ├── messages.test.mjs
+│   └── tiktok-transport.test.mjs
 ├── package.json
 └── README.md
 ```
@@ -73,9 +102,9 @@ npm install tokleys
 
 TokLeys **no crea cuentas nuevas automáticamente**; se conecta a una cuenta de TikTok existente utilizando las credenciales o datos de sesión que configures antes o durante `client.connect()`.
 
-### 1. Guardar y persistir una sesión en disco (`FileStorage`)
+### 1. Guardar y persistir una sesión en disco (`FileStorage` o `SqliteStorage`)
 
-Cuando guardas credenciales con `client.auth.setCredentials(...)`, TokLeys las serializa en disco (por ejemplo `./sessions/bot-session.json`) para que en futuros reinicios la sesión se cargue automáticamente sin volver a autenticarte desde cero.
+Cuando guardas credenciales con `client.auth.setCredentials(...)`, TokLeys las serializa en el almacenamiento elegido (`MemoryStorage`, `FileStorage` o `SqliteStorage`) para que en futuros reinicios la sesión se cargue automáticamente sin volver a autenticarte desde cero.
 
 ```javascript
 import { TokLeys, FileStorage } from "tokleys";
@@ -185,8 +214,8 @@ startBot();
 
 | Opción | Tipo | Por defecto | Descripción |
 | :--- | :--- | :--- | :--- |
-| `transport` | `Object \| null` | `null` | Adaptador que implementa la comunicación real con TikTok. |
-| `storage` | `MemoryStorage \| FileStorage` | `new MemoryStorage()` | Backend de almacenamiento para persistir sesiones. |
+| `transport` | `Object \| null` | `null` | Adaptador que implementa la comunicación con TikTok o entorno de pruebas. |
+| `storage` | `MemoryStorage \| FileStorage \| SqliteStorage` | `new MemoryStorage()` | Backend de almacenamiento para persistir sesiones. |
 | `sessionId` | `string` | `"default"` | Clave única de sesión (permite múltiples cuentas en un mismo storage). |
 | `refreshHandler` | `Function \| null` | `null` | Callback `async (creds) => newCreds` invocado al expirar `expiresAt`. |
 | `maxReconnectAttempts` | `number` | `5` | Límite máximo de intentos de reconexión automática. |
@@ -197,43 +226,44 @@ startBot();
 
 ### 2. Métodos del Cliente (`client`)
 
-* `client.on(eventName, handler)`: Suscribe un listener permanente. Retorna `this`.
-* `client.once(eventName, handler)`: Suscribe un listener de una sola ejecución. Retorna `this`.
-* `client.off(eventName, handler)`: Elimina un listener registrado. Retorna `this`.
-* `await client.connect()`: Inicializa credenciales desde `storage` y conecta el transporte mediante la cola sincronizada.
-* `await client.disconnect(reason = "manual")`: Desconecta de forma limpia y cancela reconexiones pendientes.
-* `await client.sendMessage(chatId, content)`: Envía un mensaje a `chatId`. `content` puede ser un `string` o un objeto `{ text, type?, replyToId? }`. Retorna una instancia de `Message`.
-* `await client.getUser(userId, options = { bypassCache: false })`: Consulta y normaliza un usuario (`{ id, username, displayName, avatarUrl, raw }`) usando caché TTL.
-* `client.getConversations()`: Devuelve el arreglo de conversaciones almacenadas en memoria.
-* `client.getHistory(chatId, limit = null)`: Devuelve los últimos `limit` mensajes (o todos) de un chat.
+- `client.on(eventName, handler)`: Suscribe un listener permanente. Retorna `this`.
+- `client.once(eventName, handler)`: Suscribe un listener de una sola ejecución. Retorna `this`.
+- `client.off(eventName, handler)`: Elimina un listener registrado. Retorna `this`.
+- `client.getConnectionMode()`: Devuelve `"real"`, `"webhook"` o `"simulated"` según el transporte activo.
+- `await client.connect()`: Inicializa credenciales desde `storage` y conecta el transporte mediante la cola sincronizada.
+- `await client.disconnect(reason = "manual")`: Desconecta de forma limpia y cancela reconexiones pendientes.
+- `await client.sendMessage(chatId, content)`: Envía un mensaje a `chatId`. `content` puede ser un `string` o un objeto `{ text, type?, replyToId? }`. Retorna una instancia de `Message`.
+- `await client.getUser(userId, options = { bypassCache: false })`: Consulta y normaliza un usuario (`{ id, username, displayName, avatarUrl, raw }`) usando caché TTL.
+- `client.getConversations()`: Devuelve el arreglo de conversaciones almacenadas en memoria.
+- `client.getHistory(chatId, limit = null)`: Devuelve los últimos `limit` mensajes (o todos) de un chat.
 
 ### 3. Eventos del Cliente
 
-* **`ready`**: Emitido cuando `ConnectionManager` alcanza el estado `"connected"`. Payload: `{ state: "connected" }`.
-* **`disconnected`**: Emitido cuando el cliente pasa a `"disconnected"`. Payload: `{ state: "disconnected", meta }`.
-* **`connection_state`**: Emitido en cada transición (`"disconnected"`, `"connecting"`, `"connected"`, `"reconnecting"`). Payload: `{ state, meta }`.
-* **`message`**: Emitido al recibir un mensaje nuevo (deduplicado por `message.id`). Payload: instancia de `Message`.
-* **`message_received`**: Alias de `message` con el mismo payload (`Message`).
-* **`error`**: Emitido cuando ocurre una excepción controlada en conexión, envío o consultas. Payload: instancia de `TokLeysError` (o subclase).
+- **`ready`**: Emitido cuando `ConnectionManager` alcanza el estado `"connected"`. Payload: `{ state: "connected", meta }`.
+- **`disconnected`**: Emitido cuando el cliente pasa a `"disconnected"`. Payload: `{ state: "disconnected", meta }`.
+- **`connection_state`**: Emitido en cada transición (`"disconnected"`, `"connecting"`, `"connected"`, `"reconnecting"`). Payload: `{ state, meta }`.
+- **`message`**: Emitido al recibir un mensaje nuevo (deduplicado por `message.id`). Payload: instancia de `Message`.
+- **`message_received`**: Alias de `message` con el mismo payload (`Message`).
+- **`error`**: Emitido cuando ocurre una excepción controlada en conexión, envío o consultas. Payload: instancia de `TokLeysError` (o subclase).
 
 ### 4. Objeto `Message`
 
 Cada mensaje entrante o enviado expone:
 
-* `message.id`: `string | null` — Identificador único del mensaje.
-* `message.sender`: `string | null` — Identificador del remitente.
-* `message.chat`: `string | null` — Identificador de la conversación.
-* `message.body`: `string` — Contenido textual del mensaje.
-* `message.type`: `string` — Tipo de mensaje (`"text"`, `"image"`, `"video"`, etc.).
-* `message.timestamp`: `number` — Marca de tiempo Unix en milisegundos.
-* `message.raw`: `Object` — Carga útil original recibida del transporte.
-* `await message.reply(content)`: Responde directamente en `message.chat` adjuntando `replyToId: message.id`.
-* `message.toJSON()`: Serializa el mensaje a un objeto plano.
+- `message.id`: `string | null` — Identificador único del mensaje.
+- `message.sender`: `string | null` — Identificador del remitente.
+- `message.chat`: `string | null` — Identificador de la conversación.
+- `message.body`: `string` — Contenido textual del mensaje.
+- `message.type`: `string` — Tipo de mensaje (`"text"`, `"image"`, `"video"`, etc.).
+- `message.timestamp`: `number` — Marca de tiempo Unix en milisegundos.
+- `message.raw`: `Object` — Carga útil original recibida del transporte.
+- `await message.reply(content)`: Responde directamente en `message.chat` adjuntando `replyToId: message.id`.
+- `message.toJSON()`: Serializa el mensaje a un objeto plano.
 
 ### 5. Multimedia (`client.images` y `client.videos`)
 
-* `await client.images.sendImage(chatId, input, { caption })`: Valida MIME (`image/jpeg`, `image/png`, `image/webp`, `image/gif`) y tamaño máximo (10 MB por defecto) desde una ruta de archivo, `Buffer` o `{ buffer, mimeType }`, y delega en `transport.sendImage(...)`.
-* `await client.videos.sendVideo(chatId, input, { caption })`: Valida MIME (`video/mp4`, `video/quicktime`, `video/webm`) y tamaño máximo (50 MB por defecto) y delega en `transport.sendVideo(...)`.
+- `await client.images.sendImage(chatId, input, { caption })`: Valida MIME (`image/jpeg`, `image/png`, `image/webp`, `image/gif`) y tamaño máximo (10 MB por defecto) desde una ruta de archivo, `Buffer` o `{ buffer, mimeType }`, y delega en `transport.sendImage(...)`.
+- `await client.videos.sendVideo(chatId, input, { caption })`: Valida MIME (`video/mp4`, `video/quicktime`, `video/webm`) y tamaño máximo (50 MB por defecto) y delega en `transport.sendVideo(...)`.
 
 ### 6. Descarga de Videos (`VideoDownloader`)
 
@@ -259,6 +289,8 @@ Para conectar TokLeys con la API oficial de TikTok o con un conector experimenta
 
 ```javascript
 const customTransport = {
+  isReal: true,
+  mode: "real",
   async connect(client) {
   },
   async disconnect(reason) {
@@ -300,12 +332,12 @@ client.messages.handleIncomingMessage({
 
 Todas heredan de `TokLeysError` e incluyen `.code` y `.details`:
 
-* `TokLeysError` (`TOKLEYS_ERROR`)
-* `AuthError` (`AUTH_ERROR`, `AUTH_MISSING_SESSION`, `AUTH_EXPIRED_NO_REFRESH`, `AUTH_REFRESH_FAILED`)
-* `SessionError` (`SESSION_ERROR`, `SESSION_CORRUPTED`, `SESSION_READ_FAILED`, `SESSION_WRITE_FAILED`)
-* `ConnectionError` (`CONNECTION_ERROR`, `CONNECTION_FAILED`, `DISCONNECT_FAILED`, `WS_NOT_CONNECTED`)
-* `PermissionError` (`PERMISSION_ERROR`, `MESSAGING_TRANSPORT_UNAVAILABLE`, `DOWNLOADER_NO_PROVIDER`)
-* `ValidationError` (`VALIDATION_ERROR`, `MEDIA_TOO_LARGE`, `IMAGE_UNSUPPORTED_TYPE`, `VIDEO_UNSUPPORTED_TYPE`)
+- `TokLeysError` (`TOKLEYS_ERROR`)
+- `AuthError` (`AUTH_ERROR`, `AUTH_MISSING_SESSION`, `AUTH_EXPIRED_NO_REFRESH`, `AUTH_REFRESH_FAILED`)
+- `SessionError` (`SESSION_ERROR`, `SESSION_CORRUPTED`, `SESSION_READ_FAILED`, `SESSION_WRITE_FAILED`)
+- `ConnectionError` (`CONNECTION_ERROR`, `CONNECTION_FAILED`, `DISCONNECT_FAILED`, `WS_NOT_CONNECTED`)
+- `PermissionError` (`PERMISSION_ERROR`, `MESSAGING_TRANSPORT_UNAVAILABLE`, `DOWNLOADER_NO_PROVIDER`)
+- `ValidationError` (`VALIDATION_ERROR`, `MEDIA_TOO_LARGE`, `IMAGE_UNSUPPORTED_TYPE`, `VIDEO_UNSUPPORTED_TYPE`)
 
 ## Preguntas Frecuentes (FAQ)
 
@@ -313,9 +345,9 @@ Todas heredan de `TokLeysError` e incluyen `.code` y `.details`:
 
 **Se conecta a una cuenta existente.** TokLeys no registra cuentas nuevas ni automatiza creación de perfiles. Para operar, debes proporcionarle los tokens o datos de sesión de una cuenta que ya exista mediante `client.auth.setCredentials(...)`:
 
-* **Con integración oficial (OAuth 2.0 / Business Messaging API):** usas el `accessToken` y `refreshToken` de tu cuenta/aplicación aprobada en TikTok for Developers.
-* **Con sesión web (adaptador experimental):** usas las cookies o identificadores de sesión de una cuenta existente (se recomienda usar una cuenta secundaria dedicada exclusivamente al bot).
-* **¿Se pueden usar ambos modos?** Sí. Al estar desacoplados `AuthManager` y `transport`, puedes usar distintas instancias de `TokLeys` con diferentes `sessionId` para cuentas oficiales o experimentales según el transporte que conectes.
+- **Con integración oficial (OAuth 2.0 / Business Messaging API):** usas el `accessToken` y `refreshToken` de tu cuenta/aplicación aprobada en TikTok for Developers.
+- **Con sesión web (adaptador experimental):** usas las cookies o identificadores de sesión de una cuenta existente (se recomienda usar una cuenta secundaria dedicada exclusivamente al bot).
+- **¿Se pueden usar ambos modos?** Sí. Al estar desacoplados `AuthManager` y `transport`, puedes usar distintas instancias de `TokLeys` con diferentes `sessionId` para cuentas oficiales o experimentales según el transporte que conectes.
 
 ### ¿Necesito instalar Python, Puppeteer o Playwright?
 
