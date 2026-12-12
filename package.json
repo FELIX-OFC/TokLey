@@ -10,7 +10,7 @@
       "import": "./src/index.mjs",
       "require": "./src/index.cjs"
     },
-    "./adapters/tiktok-account-transport.js": "./adapters/tiktok-account-transport.js"
+    "./adapters/*": "./adapters/*"
   },
   "scripts": {
     "test": "node --test"
