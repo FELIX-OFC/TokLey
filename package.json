@@ -1,6 +1,6 @@
 {
   "name": "tokleys",
-  "version": "0.1.0",
+  "version": "0.1.5",
   "description": "Librería modular para Node.js orientada a bots y automatizaciones de TikTok",
   "type": "module",
   "main": "./src/index.cjs",
