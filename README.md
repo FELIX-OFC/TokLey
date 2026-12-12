@@ -1,1 +1,213 @@
-================================================================================                        TOKLEYS - TIKTOK LIBRARY FOR NODE.JS================================================================================¡Bienvenido a TokLeys!TokLeys es una librería modular para Node.js (v18 o superior) inspirada en laarquitectura y ergonomía de Baileys, diseñada para permitir a los desarrolladoresconstruir bots, automatizaciones e integraciones orientadas a TikTok sin dependerde Python ni exigir un navegador automatizado (Chromium/Puppeteer/Playwright)en su núcleo.El objetivo de TokLeys es ofrecer una API limpia, predecible y extensible queabstraiga la gestión de conexiones, sesiones, eventos, mensajería, multimedia,usuarios, colas de sincronización y descarga de videos mediante adaptadores.--------------------------------------------------------------------------------1. FILOSOFÍA, ESTADO ACTUAL Y TRANSPARENCIA TÉCNICA--------------------------------------------------------------------------------Para mantener un desarrollo profesional y honesto, TokLeys separa con claridadlas capacidades confirmadas de las experimentales o dependientes de autorización:[ESTABLE / NÚCLEO IMPLEMENTADO]- Arquitectura modular en JavaScript puro para Node.js >= 18.- Soporte dual para proyectos ESM (import) y CommonJS (require).- Sistema de errores tipados y centralizados (TokLeysError y subclases).- Gestión de sesiones y persistencia desacoplada (MemoryStorage y FileStorage).- Gestor de autenticación y renovación de credenciales (AuthManager).- Máquina de estados de conexión con reconexión exponencial controlada.- Bus de eventos con deduplicación temporal para evitar eventos repetidos.- Modelo normalizado de mensajes (Message) con soporte para message.reply().- Almacén en memoria de conversaciones e historiales (ConversationStore).- Validación y preparación de archivos multimedia (imágenes y videos).- Cola de sincronización y control de concurrencia / rate limiting (SyncQueue).- Cliente WebSocket desacoplado (RealtimeSocket).[EXPERIMENTAL / DEPENDIENTE DE TRANSPORTE Y AUTORIZACIÓN]- Conexión directa a la mensajería privada (DM) de TikTok:  TikTok no ofrece una API pública abierta para controlar cuentas personales  arbitrarias. La Business Messaging API oficial requiere una aplicación aprobada  y cuentas de negocio elegibles, mientras que las rutas web/móviles privadas  son no documentadas, experimentales y sujetas a cambios o bloqueos.  Por ello, TokLeys desacopla el transporte (transport) para que puedas conectar  tanto un adaptador oficial (OAuth / Business API) como uno experimental sin  romper el núcleo de la librería.- Descarga de videos sin marca de agua:  Se encuentra aislada en el módulo independiente VideoDownloader y requiere  configurar un proveedor compatible (provider). No debe confundirse con la  Content Posting API oficial de TikTok (que solo sirve para publicar).- Grupos y stickers:  No forman parte de la v0.1.0 debido a limitaciones actuales en el entorno web  de TikTok y se mantienen planificados para futuras versiones.--------------------------------------------------------------------------------2. REQUISITOS E INSTALACIÓN--------------------------------------------------------------------------------Requisitos:- Node.js >= 18.0.0- npm o gestor compatibleInstalación local o desde repositorio:    npm install tokleysEstructura del proyecto:    tokleys/    ├── src/    │   ├── index.mjs                  Punto de entrada ESM    │   ├── index.cjs                  Punto de entrada CommonJS    │   ├── core/    │   │   ├── client.js              Clase principal TokLeys    │   │   ├── connection.js          Estados y reconexión controlada    │   │   ├── events.js              Bus de eventos con deduplicación    │   │   └── errors.js              Jerarquía de errores    │   ├── auth/    │   │   ├── auth.js                Gestión de credenciales y refresh    │   │   ├── session.js             Ciclo de vida y expiración de sesión    │   │   └── storage.js             Almacenamiento en memoria y archivo JSON    │   ├── messages/    │   │   ├── message.js             Objeto Message y reply()    │   │   ├── messages.js            Servicio de envío y recepción    │   │   └── conversations.js       Historial y estado de chats    │   ├── media/    │   │   ├── files.js               Resolución de buffers y tipos MIME    │   │   ├── images.js              Validación y envío de imágenes    │   │   └── videos.js              Validación y envío de videos    │   ├── users/    │   │   └── users.js               Normalización y caché de usuarios    │   ├── realtime/    │   │   ├── websocket.js           Cliente WebSocket envolvente    │   │   └── synchronization.js     Cola con límite de tasa y concurrencia    │   └── downloader/    │       └── downloader.js          Módulo independiente de descargas    └── examples/        └── basic.mjs                  Ejemplo inicial de cliente--------------------------------------------------------------------------------3. USO EN ESM Y COMMONJS--------------------------------------------------------------------------------Uso en proyectos ESM (import):    import { TokLeys, FileStorage } from "tokleys";    const client = new TokLeys({      storage: new FileStorage("./sessions/default.json"),      sessionId: "default"    });    client.on("ready", () => {      console.log("Cliente listo");    });    client.on("message", async (message) => {      if (message.body === "!ping") {        await message.reply("Pong!");      }    });    await client.connect();Uso en proyectos CommonJS (require):    const { loadTokLeys } = require("tokleys");    async function main() {      const { TokLeys, FileStorage } = await loadTokLeys();      const client = new TokLeys({        storage: new FileStorage("./sessions/default.json"),        sessionId: "default"      });      client.on("message", async (message) => {        if (message.body === "!ping") {          await message.reply("Pong!");        }      });      await client.connect();    }    main();--------------------------------------------------------------------------------4. DOCUMENTACIÓN COMPLETA DE LA API--------------------------------------------------------------------------------4.1. CLASE PRINCIPAL: TokLeys (src/core/client.js)--------------------------------------------------Constructor: new TokLeys(options)Opciones disponibles:- transport (Object | null): Adaptador encargado de la comunicación real con  TikTok. Puede implementar connect(client), disconnect(reason),  sendMessage(payload), sendImage(payload), sendVideo(payload) y getUser(id).- storage (MemoryStorage | FileStorage): Mecanismo de persistencia de sesión.  Por defecto usa MemoryStorage.- sessionId (string): Identificador único de la sesión. Por defecto "default".- refreshHandler (Function | null): Función asíncrona que recibe las  credenciales actuales cuando expiran y retorna un nuevo objeto de credenciales.- maxReconnectAttempts (number): Máximo de intentos de reconexión automática.  Por defecto 5.- baseReconnectDelayMs (number): Tiempo base de espera para reconexión en ms.  Por defecto 1000.- maxReconnectDelayMs (number): Tiempo máximo entre intentos en ms.  Por defecto 30000.- queueConcurrency (number): Operaciones concurrentes permitidas en la cola.  Por defecto 1.- queueMinIntervalMs (number): Intervalo mínimo en ms entre operaciones en cola.  Por defecto 250.Métodos de TokLeys:- client.on(eventName, handler): Suscribe un listener permanente a un evento.- client.once(eventName, handler): Suscribe un listener que se ejecuta una vez.- client.off(eventName, handler): Elimina un listener específico.- client.connect(): Inicializa la sesión y ejecuta la conexión del transporte.- client.disconnect(reason = "manual"): Cierra la conexión y cancela reintentos.- client.sendMessage(chatId, content): Envía un mensaje a un chat. `content`  puede ser un string o un objeto `{ text, type, replyToId }`.- client.getUser(userId, options): Obtiene y normaliza la información de un  usuario usando el transporte configurado y caché temporal.- client.getConversations(): Retorna un arreglo con las conversaciones activas.- client.getHistory(chatId, limit = null): Retorna el historial guardado de un  chat específico.Propiedades internas accesibles:- client.events (EventBus)- client.connection (ConnectionManager)- client.auth (AuthManager)- client.messages (MessageService)- client.conversations (ConversationStore)- client.images (ImageHandler)- client.videos (VideoHandler)- client.users (UserService)- client.queue (SyncQueue)--------------------------------------------------4.2. SISTEMA DE EVENTOS (src/core/events.js)--------------------------------------------------Eventos emitidos por TokLeys:- "ready": Emitido cuando el estado cambia a "connected". Payload: { state }.- "disconnected": Emitido cuando el estado cambia a "disconnected".  Payload: { state, meta }.- "connection_state": Emitido en cada transición de estado ("disconnected",  "connecting", "connected", "reconnecting"). Payload: { state, meta }.- "message": Emitido al recibir un nuevo mensaje entrante (deduplicado por id).  Payload: instancia de Message.- "message_received": Alias de compatibilidad emitido junto con "message".  Payload: instancia de Message.- "error": Emitido cuando ocurre una excepción controlada en operaciones del  cliente. Payload: instancia de TokLeysError o Error.Nota sobre deduplicación:EventBus mantiene una ventana temporal (dedupeWindowMs = 1000 ms por defecto)para ignorar emisiones duplicadas del mismo evento con igual identificador.--------------------------------------------------4.3. MODELO DE MENSAJES Y CONVERSACIONES (src/messages/)--------------------------------------------------Clase Message (src/messages/message.js):Propiedades:- message.id: Identificador único del mensaje.- message.sender: Remitente del mensaje.- message.chat: Identificador de la conversación.- message.body: Contenido textual del mensaje.- message.type: Tipo de mensaje (por defecto "text").- message.timestamp: Marca de tiempo en milisegundos.- message.raw: Carga útil original sin procesar.Métodos:- await message.reply(content): Responde directamente al mensaje en su mismo  chat asociando `replyToId: message.id`.- message.toJSON(): Devuelve una representación plana del mensaje.Clase MessageService (src/messages/messages.js):- sendMessage(chatId, content): Valida, encola y delega el envío al transporte.- replyToMessage(targetMessage, content): Construye el payload de respuesta.- handleIncomingMessage(rawData): Convierte datos crudos del transporte en una  instancia de Message, la registra en ConversationStore y dispara los eventos.Clase ConversationStore (src/messages/conversations.js):- upsertConversation(conversation): Crea o actualiza metadatos de un chat.- getConversation(chatId): Obtiene los metadatos de un chat o null.- listConversations(): Lista todas las conversaciones almacenadas.- appendMessage(chatId, message): Añade un mensaje al historial del chat.- getHistory(chatId, limit): Devuelve los últimos N mensajes del chat.--------------------------------------------------4.4. AUTENTICACIÓN Y SESIONES (src/auth/)--------------------------------------------------MemoryStorage y FileStorage (src/auth/storage.js):- get(key): Lee un valor almacenado.- set(key, value): Guarda un valor.- delete(key): Elimina una clave.- clear(): Limpia todo el almacenamiento.SessionManager (src/auth/session.js):- load(): Carga la sesión desde el storage configurado.- save(sessionData): Persiste la sesión con marca de actualización `updatedAt`.- clear(): Borra la sesión almacenada.- isExpired(sessionData): Verifica si `expiresAt` ha sido superado.AuthManager (src/auth/auth.js):- initialize(): Carga credenciales previas en memoria.- setCredentials(credentials): Normaliza y guarda accessToken, refreshToken,  tokenType, expiresAt y metadata.- getCredentials(): Devuelve las credenciales actuales en memoria.- getValidCredentials(): Devuelve credenciales vigentes o invoca  `refreshHandler` automáticamente si han expirado.- logout(): Limpia credenciales en memoria y elimina la sesión del storage.--------------------------------------------------4.5. CONEXIÓN Y TIEMPO REAL (src/core/connection.js y src/realtime/)--------------------------------------------------ConnectionManager (src/core/connection.js):- Estados: DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING.- connect(): Evita conexiones simultáneas duplicadas mediante promesa activa.- disconnect(reason): Marca desconexión manual y detiene reconexiones.- scheduleReconnect(reason): Programa reintentos con retroceso exponencial  (backoff) hasta alcanzar `maxReconnectAttempts`.RealtimeSocket (src/realtime/websocket.js):- Envoltorio sobre WebSocket nativo (Node 18+ / 22+ o implementación inyectada).- Emite eventos internos: "ws:open", "ws:message", "ws:close", "ws:error".- Métodos: connect(url), send(data), close(code, reason), on(), off().SyncQueue (src/realtime/synchronization.js):- enqueue(taskFn): Ejecuta tareas respetando la concurrencia máxima y el  intervalo mínimo entre peticiones para evitar bloqueos por exceso de tráfico.--------------------------------------------------4.6. MULTIMEDIA (src/media/)--------------------------------------------------FileHelper (src/media/files.js):- FileHelper.inferMimeType(filePath): Detecta MIME por extensión (.jpg, .png,  .webp, .gif, .mp4, .mov, .webm).- FileHelper.resolveInput(input, maxBytes): Acepta ruta de archivo (string),  Buffer o `{ buffer, mimeType }`, validando el tamaño máximo permitido.ImageHandler (src/media/images.js):- prepareImage(input): Valida tamaño (10 MB por defecto) y MIME permitido.- sendImage(chatId, input, options): Prepara la imagen y delega en  `transport.sendImage`.VideoHandler (src/media/videos.js):- prepareVideo(input): Valida tamaño (50 MB por defecto) y MIME permitido.- sendVideo(chatId, input, options): Prepara el video y delega en  `transport.sendVideo`.--------------------------------------------------4.7. USUARIOS Y DESCARGAS (src/users/ y src/downloader/)--------------------------------------------------UserService (src/users/users.js):- normalizeUser(rawUser): Estandariza id, username, displayName y avatarUrl.- getUser(userId, options): Consulta el transporte y cachea el resultado  durante `cacheTtlMs` (60000 ms por defecto).VideoDownloader (src/downloader/downloader.js) [MÓDULO INDEPENDIENTE]:- VideoDownloader.validateUrl(url): Valida que la URL tenga formato HTTP/HTTPS.- downloadVideo(url, options): Delega la descarga en el adaptador `provider`  inyectado en el constructor (`new VideoDownloader({ provider })`).--------------------------------------------------4.8. JERARQUÍA DE ERRORES (src/core/errors.js)--------------------------------------------------Todos los errores heredan de `TokLeysError` e incluyen `.code` y `.details`:- TokLeysError (código base: "TOKLEYS_ERROR")- AuthError ("AUTH_ERROR", "AUTH_MISSING_SESSION", "AUTH_EXPIRED_NO_REFRESH", etc.)- SessionError ("SESSION_ERROR", "SESSION_CORRUPTED", "SESSION_INVALID_DATA", etc.)- ConnectionError ("CONNECTION_ERROR", "CONNECTION_FAILED", "WS_NOT_CONNECTED", etc.)- PermissionError ("PERMISSION_ERROR", "MESSAGING_TRANSPORT_UNAVAILABLE", etc.)- ValidationError ("VALIDATION_ERROR", "MEDIA_TOO_LARGE", "MEDIA_INVALID_INPUT", etc.)--------------------------------------------------------------------------------5. CÓMO CONECTAR UN TRANSPORTE PERSONALIZADO--------------------------------------------------------------------------------Para conectar TokLeys con una integración oficial (como TikTok Business MessagingAPI mediante webhooks + HTTP) o un conector experimental propio, pasa un objeto`transport` al instanciar `TokLeys`:    const customTransport = {      async connect(client) {        // Inicializar conexión o suscripción de eventos      },      async disconnect(reason) {        // Cerrar recursos abiertos      },      async sendMessage({ chatId, text, type, replyToId }) {        // Realizar petición de envío y devolver { id, sender, timestamp }        return { id: "msg_123", sender: "bot", timestamp: Date.now() };      },      async getUser(userId) {        // Consultar datos del usuario        return { id: userId, username: "usuario_ejemplo" };      }    };    const client = new TokLeys({ transport: customTransport });Cuando lleguen mensajes desde tu servidor webhook o socket, inyéctalos al cliente:    client.messages.handleIncomingMessage({      id: "msg_999",      sender: "user_456",      chat: "chat_789",      body: "!ping",      type: "text",      timestamp: Date.now()    });--------------------------------------------------------------------------------6. AVISO LEGAL Y BUENAS PRÁCTICAS--------------------------------------------------------------------------------- Respeta siempre los Términos de Servicio y las políticas de desarrolladores  de TikTok.- No utilices TokLeys para enviar spam, recolectar datos sin consentimiento,  evadir controles de seguridad ni automatizar acciones prohibidas.- Mantén credenciales y tokens fuera de repositorios públicos (usa .gitignore  para carpetas como `sessions/`).================================================================================
+# TokLeys
+
+Librería modular para Node.js (`>= 18.0.0`) inspirada en Baileys para construir bots, automatizaciones e integraciones orientadas a TikTok, sin depender de Python ni requerir Chromium/Puppeteer/Playwright en el núcleo.
+
+Compatible tanto con **ESM (`import`)** como con **CommonJS (`require`)**.
+
+---
+
+## Estado del proyecto y transparencia técnica
+
+- **Núcleo implementado (Estable):**
+  - Arquitectura modular en JavaScript puro (`Node.js >= 18`).
+  - Compatibilidad dual ESM y CommonJS (`src/index.mjs` y `src/index.cjs`).
+  - Jerarquía centralizada de errores (`TokLeysError`, `AuthError`, `SessionError`, `ConnectionError`, `PermissionError`, `ValidationError`).
+  - Persistencia desacoplada de sesiones (`MemoryStorage` y `FileStorage`).
+  - Gestor de autenticación y renovación (`AuthManager`, `SessionManager`).
+  - Máquina de estados de conexión con reconexión exponencial acotada (`ConnectionManager`).
+  - Bus de eventos con deduplicación (`EventBus`).
+  - Modelo de mensajes con `message.reply()` (`Message`, `MessageService`, `ConversationStore`).
+  - Preparación y validación de imágenes y videos (`FileHelper`, `ImageHandler`, `VideoHandler`).
+  - Cola con control de concurrencia y *rate limiting* (`SyncQueue`).
+  - Envoltorio WebSocket (`RealtimeSocket`).
+
+- **Experimental / Dependiente de transporte y autorización:**
+  - **Mensajería directa (DM):** TikTok no dispone de una API pública abierta para controlar cuentas personales arbitrarias. La API oficial de mensajería empresarial (*Business Messaging API*) requiere aprobación y cuentas elegibles, mientras que las rutas web privadas no documentadas son experimentales y pueden cambiar o bloquearse. Por eso el transporte (`transport`) es inyectable.
+  - **Descarga de videos (`VideoDownloader`):** Módulo independiente que requiere inyectar un `provider` compatible.
+  - **Grupos y stickers:** Planificados para versiones futuras.
+
+---
+
+## Instalación
+
+```bash
+npm install tokleys
+```
+
+---
+
+## Estructura del proyecto
+
+```text
+tokleys/
+├── src/
+│   ├── index.mjs                  # Punto de entrada ESM
+│   ├── index.cjs                  # Punto de entrada CommonJS
+│   ├── core/
+│   │   ├── client.js              # Clase principal TokLeys
+│   │   ├── connection.js          # Estados y reconexión controlada
+│   │   ├── events.js              # Bus de eventos con deduplicación
+│   │   └── errors.js              # Jerarquía de errores
+│   ├── auth/
+│   │   ├── auth.js                # Gestión de credenciales y refresh
+│   │   ├── session.js             # Ciclo de vida y expiración de sesión
+│   │   └── storage.js             # Almacenamiento en memoria y archivo JSON
+│   ├── messages/
+│   │   ├── message.js             # Objeto Message y reply()
+│   │   ├── messages.js            # Servicio de envío y recepción
+│   │   └── conversations.js       # Historial y estado de chats
+│   ├── media/
+│   │   ├── files.js               # Resolución de buffers y tipos MIME
+│   │   ├── images.js              # Validación y envío de imágenes
+│   │   └── videos.js              # Validación y envío de videos
+│   ├── users/
+│   │   └── users.js               # Normalización y caché de usuarios
+│   ├── realtime/
+│   │   ├── websocket.js           # Cliente WebSocket envolvente
+│   │   └── synchronization.js     # Cola con límite de tasa y concurrencia
+│   └── downloader/
+│       └── downloader.js          # Módulo independiente de descargas
+└── examples/
+    └── basic.mjs                  # Ejemplo inicial de cliente
+```
+
+---
+
+## Uso rápido
+
+### ESM (`import`)
+
+```javascript
+import { TokLeys, FileStorage } from "tokleys";
+
+const client = new TokLeys({
+  storage: new FileStorage("./sessions/default.json"),
+  sessionId: "default"
+});
+
+client.on("ready", () => {
+  console.log("TokLeys conectado");
+});
+
+client.on("message", async (message) => {
+  if (message.body === "!ping") {
+    await message.reply("Pong!");
+  }
+});
+
+client.on("error", (error) => {
+  console.error(error.code, error.message);
+});
+
+await client.connect();
+```
+
+### CommonJS (`require`)
+
+```javascript
+const { loadTokLeys } = require("tokleys");
+
+async function main() {
+  const { TokLeys, FileStorage } = await loadTokLeys();
+
+  const client = new TokLeys({
+    storage: new FileStorage("./sessions/default.json"),
+    sessionId: "default"
+  });
+
+  client.on("message", async (message) => {
+    if (message.body === "!ping") {
+      await message.reply("Pong!");
+    }
+  });
+
+  await client.connect();
+}
+
+main();
+```
+
+---
+
+## Documentación de la API
+
+### `new TokLeys(options)`
+
+Opciones principales:
+- `transport`: Objeto adaptador encargado de la comunicación real (`connect`, `disconnect`, `sendMessage`, `sendImage`, `sendVideo`, `getUser`).
+- `storage`: Instancia de `MemoryStorage` (por defecto) o `FileStorage`.
+- `sessionId`: Identificador de sesión (`"default"` por defecto).
+- `refreshHandler`: Función asíncrona `(credentials) => newCredentials` ejecutada cuando expira la sesión.
+- `maxReconnectAttempts`: Máximo de intentos de reconexión (`5` por defecto).
+- `baseReconnectDelayMs`: Espera inicial entre reintentos en ms (`1000` por defecto).
+- `maxReconnectDelayMs`: Espera máxima entre reintentos en ms (`30000` por defecto).
+- `queueConcurrency`: Tareas simultáneas permitidas (`1` por defecto).
+- `queueMinIntervalMs`: Intervalo mínimo entre operaciones en ms (`250` por defecto).
+
+Métodos del cliente:
+- `client.on(event, handler)` / `client.once(event, handler)` / `client.off(event, handler)`
+- `client.connect()`
+- `client.disconnect(reason)`
+- `client.sendMessage(chatId, content)`
+- `client.getUser(userId, options)`
+- `client.getConversations()`
+- `client.getHistory(chatId, limit)`
+
+### Eventos disponibles
+
+- `ready`: El cliente pasó al estado `connected`.
+- `disconnected`: El cliente pasó al estado `disconnected`.
+- `connection_state`: Cambio de estado (`disconnected`, `connecting`, `connected`, `reconnecting`).
+- `message` / `message_received`: Nuevo mensaje entrante (instancia de `Message`).
+- `error`: Error controlado en alguna operación del cliente.
+
+### Objeto `Message`
+
+- `message.id`: ID del mensaje.
+- `message.sender`: Remitente.
+- `message.chat`: ID de la conversación.
+- `message.body`: Texto del mensaje.
+- `message.type`: Tipo de contenido (`"text"`, etc.).
+- `message.timestamp`: Marca temporal en milisegundos.
+- `await message.reply(content)`: Responde en el mismo chat enlazando `replyToId`.
+
+### Módulos adicionales
+
+- **Autenticación y sesiones:** `AuthManager`, `SessionManager`, `MemoryStorage`, `FileStorage`.
+- **Multimedia:** `FileHelper`, `ImageHandler`, `VideoHandler`.
+- **Usuarios y tiempo real:** `UserService`, `RealtimeSocket`, `SyncQueue`.
+- **Descargas:** `VideoDownloader` (`new VideoDownloader({ provider })`).
+
+---
+
+## Conectar un transporte personalizado
+
+```javascript
+const transport = {
+  async connect(client) {},
+  async disconnect(reason) {},
+  async sendMessage({ chatId, text, type, replyToId }) {
+    return { id: "msg_1", sender: "bot", timestamp: Date.now() };
+  },
+  async getUser(userId) {
+    return { id: userId, username: "usuario" };
+  }
+};
+
+const client = new TokLeys({ transport });
+
+client.messages.handleIncomingMessage({
+  id: "msg_2",
+  sender: "user_1",
+  chat: "chat_1",
+  body: "!ping",
+  type: "text",
+  timestamp: Date.now()
+});
+```
+
+---
+
+## Licencia
+
+MIT
