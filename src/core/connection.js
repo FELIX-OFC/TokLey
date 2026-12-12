@@ -9,6 +9,8 @@ const CONNECTION_STATES = Object.freeze({
 });
 
 class ConnectionManager {
+  #reconnectTimer = null;
+
   constructor(options = {}) {
     const {
       events = new EventBus(),
@@ -23,7 +25,6 @@ class ConnectionManager {
     this.maxReconnectDelayMs = maxReconnectDelayMs;
     this.state = CONNECTION_STATES.DISCONNECTED;
     this.reconnectAttempts = 0;
-    this._reconnectTimer = null;
     this._connectFn = null;
   }
 
@@ -97,8 +98,8 @@ class ConnectionManager {
       meta
     });
 
-    this._reconnectTimer = setTimeout(async () => {
-      this._reconnectTimer = null;
+    this.#reconnectTimer = setTimeout(async () => {
+      this.#reconnectTimer = null;
       try {
         await this.connect(this._connectFn, meta);
       } catch (error) {
@@ -107,17 +108,17 @@ class ConnectionManager {
       }
     }, delay);
 
-    if (typeof this._reconnectTimer.unref === "function") {
-      this._reconnectTimer.unref();
+    if (typeof this.#reconnectTimer.unref === "function") {
+      this.#reconnectTimer.unref();
     }
 
     return true;
   }
 
   #clearTimer() {
-    if (this._reconnectTimer) {
-      clearTimeout(this._reconnectTimer);
-      this._reconnectTimer = null;
+    if (this.#reconnectTimer) {
+      clearTimeout(this.#reconnectTimer);
+      this.#reconnectTimer = null;
     }
   }
 }
