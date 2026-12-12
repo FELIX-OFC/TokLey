@@ -1,4 +1,5 @@
-import { ConnectionError, ValidationError } from "../core/errors.js";
+import { EventBus } from "./events.js";
+import { ConnectionError } from "./errors.js";
 
 const CONNECTION_STATES = Object.freeze({
   DISCONNECTED: "disconnected",
@@ -10,36 +11,20 @@ const CONNECTION_STATES = Object.freeze({
 class ConnectionManager {
   constructor(options = {}) {
     const {
-      connectHandler,
-      disconnectHandler = null,
+      events = new EventBus(),
       maxReconnectAttempts = 5,
       baseReconnectDelayMs = 1000,
-      maxReconnectDelayMs = 30000,
-      onStateChange = null
+      maxReconnectDelayMs = 30000
     } = options;
 
-    if (typeof connectHandler !== "function") {
-      throw new ValidationError("connectHandler must be a function");
-    }
-    if (disconnectHandler !== null && typeof disconnectHandler !== "function") {
-      throw new ValidationError("disconnectHandler must be a function or null");
-    }
-    if (onStateChange !== null && typeof onStateChange !== "function") {
-      throw new ValidationError("onStateChange must be a function or null");
-    }
-
-    this.connectHandler = connectHandler;
-    this.disconnectHandler = disconnectHandler;
-    this.maxReconnectAttempts = Math.max(0, maxReconnectAttempts);
-    this.baseReconnectDelayMs = Math.max(100, baseReconnectDelayMs);
-    this.maxReconnectDelayMs = Math.max(this.baseReconnectDelayMs, maxReconnectDelayMs);
-    this.onStateChange = onStateChange;
-
+    this.events = events;
+    this.maxReconnectAttempts = maxReconnectAttempts;
+    this.baseReconnectDelayMs = baseReconnectDelayMs;
+    this.maxReconnectDelayMs = maxReconnectDelayMs;
     this.state = CONNECTION_STATES.DISCONNECTED;
     this.reconnectAttempts = 0;
-    this.manualDisconnect = false;
-    this.activeConnectPromise = null;
-    this.reconnectTimer = null;
+    this._reconnectTimer = null;
+    this._connectFn = null;
   }
 
   getState() {
@@ -51,87 +36,52 @@ class ConnectionManager {
   }
 
   #setState(nextState, meta = null) {
-    if (this.state === nextState) {
-      return;
-    }
-    const previousState = this.state;
     this.state = nextState;
-    if (this.onStateChange) {
-      this.onStateChange({
-        previousState,
-        currentState: nextState,
-        meta
-      });
+    this.events.emit("connection_state", { state: nextState, meta });
+    if (nextState === CONNECTION_STATES.CONNECTED) {
+      this.events.emit("ready", { state: nextState, meta });
+    } else if (nextState === CONNECTION_STATES.DISCONNECTED) {
+      this.events.emit("disconnected", { state: nextState, meta });
     }
   }
 
-  #clearReconnectTimer() {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+  async connect(connectFn, meta = null) {
+    if (typeof connectFn === "function") {
+      this._connectFn = connectFn;
     }
-  }
+    this.#clearTimer();
+    this.#setState(CONNECTION_STATES.CONNECTING, meta);
 
-  async connect() {
-    this.#clearReconnectTimer();
-
-    if (this.state === CONNECTION_STATES.CONNECTED) {
-      return true;
-    }
-
-    if (this.activeConnectPromise) {
-      return this.activeConnectPromise;
-    }
-
-    this.manualDisconnect = false;
-    this.#setState(CONNECTION_STATES.CONNECTING);
-
-    this.activeConnectPromise = (async () => {
-      try {
-        await this.connectHandler();
-        this.reconnectAttempts = 0;
-        this.#setState(CONNECTION_STATES.CONNECTED);
-        return true;
-      } catch (error) {
-        this.#setState(CONNECTION_STATES.DISCONNECTED, { error });
-        throw new ConnectionError("Failed to establish connection", "CONNECTION_FAILED", {
-          cause: error?.message ?? String(error)
-        });
-      } finally {
-        this.activeConnectPromise = null;
+    try {
+      if (typeof this._connectFn === "function") {
+        await this._connectFn();
       }
-    })();
-
-    return this.activeConnectPromise;
+      this.reconnectAttempts = 0;
+      this.#setState(CONNECTION_STATES.CONNECTED, meta);
+      return true;
+    } catch (error) {
+      this.#setState(CONNECTION_STATES.DISCONNECTED, { error });
+      throw error instanceof ConnectionError
+        ? error
+        : new ConnectionError(error?.message || "Connection failed", "CONNECTION_FAILED", {
+            cause: error?.message
+          });
+    }
   }
 
   async disconnect(reason = "manual") {
-    this.manualDisconnect = true;
-    this.#clearReconnectTimer();
-
-    if (this.disconnectHandler) {
-      try {
-        await this.disconnectHandler(reason);
-      } catch (error) {
-        throw new ConnectionError("Failed during disconnect", "DISCONNECT_FAILED", {
-          cause: error?.message ?? String(error)
-        });
-      }
-    }
-
+    this.#clearTimer();
+    this.reconnectAttempts = 0;
     this.#setState(CONNECTION_STATES.DISCONNECTED, { reason });
+    return true;
   }
 
-  scheduleReconnect(reason = "interrupted") {
-    if (this.manualDisconnect || this.reconnectTimer) {
+  scheduleReconnect(meta = null) {
+    if (this.#reconnectTimer || typeof this._connectFn !== "function") {
       return false;
     }
-
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.#setState(CONNECTION_STATES.DISCONNECTED, {
-        reason,
-        exhausted: true
-      });
+      this.#setState(CONNECTION_STATES.DISCONNECTED, { reason: "max_reconnect_attempts", meta });
       return false;
     }
 
@@ -142,25 +92,33 @@ class ConnectionManager {
     );
 
     this.#setState(CONNECTION_STATES.RECONNECTING, {
-      reason,
       attempt: this.reconnectAttempts,
-      maxAttempts: this.maxReconnectAttempts,
-      delayMs: delay
+      delayMs: delay,
+      meta
     });
 
-    this.reconnectTimer = setTimeout(async () => {
-      this.reconnectTimer = null;
-      if (this.manualDisconnect) {
-        return;
-      }
+    this._reconnectTimer = setTimeout(async () => {
+      this._reconnectTimer = null;
       try {
-        await this.connect();
-      } catch {
-        this.scheduleReconnect("reconnect_attempt_failed");
+        await this.connect(this._connectFn, meta);
+      } catch (error) {
+        this.events.emit("error", error);
+        this.scheduleReconnect(meta);
       }
     }, delay);
 
+    if (typeof this._reconnectTimer.unref === "function") {
+      this._reconnectTimer.unref();
+    }
+
     return true;
+  }
+
+  #clearTimer() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
   }
 }
 
